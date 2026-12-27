@@ -2,6 +2,8 @@
 
 An [Alma](https://alma.now) channel plugin that connects **one or more DingTalk apps (bots)** to your Alma bots through DingTalk **Stream mode**.
 
+Repository: <https://github.com/page-xia/alma-dingtalk-channel>
+
 Alma's built-in DingTalk integration has a single configuration slot. This plugin registers one Alma channel per DingTalk app, so a single Alma instance can receive messages from several DingTalk apps (for example, a *Recruiting Assistant* bot and an *HR Assistant* bot) and, in **Settings → Channels → Plugins**, allow different chats for each app and bind each chat to a different Alma bot.
 
 - Zero npm dependencies: uses only Node's built-in `fetch`, `WebSocket` and `node:crypto` (Node.js ≥ 22).
@@ -65,22 +67,27 @@ Each app gives you a **Client ID** (AppKey) and **Client Secret** (AppSecret).
 
 ## Installation
 
-### Option A — install the folder manually
+### Option A — install from GitHub
 
-Copy this repository folder to Alma's global plugins directory:
+1. In Alma open **Settings → Plugins → Install → Git Repository URL** and paste:
 
-```bash
-mkdir -p ~/.config/alma/plugins/dingtalk-channel
-cp -R manifest.json main.js lib package.json README.md LICENSE ~/.config/alma/plugins/dingtalk-channel/
-```
+   ```
+   https://github.com/page-xia/alma-dingtalk-channel
+   ```
 
-(On Alma the global plugins directory can also be confirmed at `GET /api/plugins-path`; workspace-local plugins live in `<workspace>/.alma/plugins/dingtalk-channel/`.)
+   Or clone the repository straight into Alma's global plugins directory:
 
-Then in Alma open **Settings → Plugins**, click **Refresh**, enable **DingTalk Channels**, and make sure the `channels:register` permission is granted (permissions are shown on the plugin row).
+   ```bash
+   git clone https://github.com/page-xia/alma-dingtalk-channel.git ~/.config/alma/plugins/dingtalk-channel
+   ```
 
-### Option B — install from a Git repository (after publishing)
+   (On Alma the global plugins directory can also be confirmed at `GET /api/plugins-path`; workspace-local plugins live in `<workspace>/.alma/plugins/dingtalk-channel/`.)
 
-Once this repository is public: **Settings → Plugins → Install → Git Repository URL** and paste the repository URL. If the plugin is accepted into [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins), it will also appear in Alma's marketplace.
+2. Open **Settings → Plugins**, click **Refresh** if needed, enable **DingTalk Channels**, and make sure the `channels:register` permission is granted (permissions are shown on the plugin row).
+
+### Option B — install via the alma-plugins marketplace
+
+This plugin is prepared for submission to [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins). Once it is accepted there (under `plugins/dingtalk-channel/` with a `registry.json` entry), it appears in Alma under **Settings → Plugins → Marketplace** and can be installed with one click. The marketplace PR is handled separately from this repository.
 
 ---
 
@@ -201,17 +208,11 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 
 ---
 
-## Publishing to the community (planned)
+## Releases and community
 
-This plugin is maintained privately first. Before publishing publicly:
-
-1. Update `author` (and optionally `homepage`/`repository`) in `manifest.json` and `LICENSE`.
-2. Choose one (or both):
-   - **Merge into [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins):** open a pull request adding the plugin under `plugins/dingtalk-channel/` and an entry in `registry.json` (id `dingtalk-channel`, type `["integration"]`, tags, repository, path). Alma's marketplace reads `https://raw.githubusercontent.com/yetone/alma-plugins/main/registry.json`.
-   - **Standalone public GitHub repository:** anyone can install it with **Settings → Plugins → Install → Git Repository URL**.
-3. Tag a release (`v1.0.0`) and keep the version in `manifest.json` and `package.json` in sync.
-
-Nothing has been pushed or published yet; publishing needs the maintainer's confirmation.
+- **Source repository:** <https://github.com/page-xia/alma-dingtalk-channel> (branch `main`). Install it from GitHub as described in [Option A](#option-a--install-from-github).
+- **Marketplace:** a pull request to [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins) adding `plugins/dingtalk-channel/` and a matching `registry.json` entry (id `dingtalk-channel`, type `["integration"]`, repository `https://github.com/page-xia/alma-dingtalk-channel`, path `plugins/dingtalk-channel`) is handled separately. Alma reads the registry from `https://raw.githubusercontent.com/yetone/alma-plugins/main/registry.json`; once merged, the plugin is installable from the marketplace.
+- **Versioning:** keep `version` in `manifest.json` and `package.json` in sync (currently `1.0.0`) and tag releases as `vX.Y.Z`.
 
 ---
 
@@ -231,7 +232,12 @@ Nothing has been pushed or published yet; publishing needs the maintainer's conf
 
 ### 安装
 
-把整个目录复制到 `~/.config/alma/plugins/dingtalk-channel/`（或工作区的 `<workspace>/.alma/plugins/dingtalk-channel/`），然后在 Alma 里打开 **Settings → Plugins → Refresh**，启用 **DingTalk Channels** 并确认已授予 `channels:register` 权限。发布到 GitHub 后也可以直接通过 **Settings → Plugins → Install → Git Repository URL** 安装。
+仓库地址：<https://github.com/page-xia/alma-dingtalk-channel>
+
+- **从 GitHub 安装**：在 Alma 打开 **Settings → Plugins → Install → Git Repository URL**，填入 `https://github.com/page-xia/alma-dingtalk-channel`；或者直接
+  `git clone https://github.com/page-xia/alma-dingtalk-channel.git ~/.config/alma/plugins/dingtalk-channel`。
+  然后在 **Settings → Plugins** 点击 **Refresh**，启用 **DingTalk Channels** 并确认已授予 `channels:register` 权限。
+- **通过 alma-plugins 市场安装**：本仓库已准备提交到 [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins)（`plugins/dingtalk-channel/` + `registry.json`），合并后会出现在 **Settings → Plugins → Marketplace** 中，可一键安装；该 PR 单独处理。
 
 ### 配置多条钉钉应用
 
@@ -269,6 +275,10 @@ node --test
 
 测试全部本地运行：假钉钉网关、假 WebSocket 服务、假 sessionWebhook，不需要真实钉钉凭据。覆盖 open→订阅→收消息→`receive()` 映射、群/私聊、sender、去 @、mentioned、ACK、webhook 回复/缓存/过期/失败、断线退避重连、settings 变化重启、dispose。
 
-### 发布计划与许可
+### 发布与许可
 
-计划先自用，确认后再以 PR 形式提交到 [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins)（`plugins/dingtalk-channel/` + `registry.json`）或发布为独立公开仓库。目前**未 push、未发布**。发布前请更新 `manifest.json` 的 `author` 等元信息。许可：MIT。
+- **源码仓库**：<https://github.com/page-xia/alma-dingtalk-channel>（分支 `main`），按上方「从 GitHub 安装」使用。
+- **社区市场**：提交到 [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins) 的 PR（`plugins/dingtalk-channel/` + `registry.json` 条目）单独处理，合并后可在 Alma 的 Marketplace 中一键安装。
+- **版本**：`manifest.json` 与 `package.json` 的 `version` 保持一致（当前 `1.0.0`），发布时打 `vX.Y.Z` tag。
+
+许可：MIT。

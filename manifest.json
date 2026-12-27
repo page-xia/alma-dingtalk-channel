@@ -4,8 +4,11 @@
   "version": "1.0.0",
   "description": "Connect multiple DingTalk apps (bots) to Alma as channels; allow chats and bind a bot per chat in Settings → Channels → Plugins.",
   "author": {
-    "name": "page"
+    "name": "page-xia",
+    "url": "https://github.com/page-xia"
   },
+  "homepage": "https://github.com/page-xia/alma-dingtalk-channel",
+  "repository": "https://github.com/page-xia/alma-dingtalk-channel",
   "main": "main.js",
   "engines": {
     "alma": ">=0.4.3123"

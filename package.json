@@ -6,6 +6,11 @@
   "main": "main.js",
   "license": "MIT",
   "private": true,
+  "homepage": "https://github.com/page-xia/alma-dingtalk-channel#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/page-xia/alma-dingtalk-channel.git"
+  },
   "engines": {
     "node": ">=22"
   },
