@@ -9,6 +9,7 @@ Alma's built-in DingTalk integration has a single configuration slot. This plugi
 - Zero npm dependencies: uses only Node's built-in `fetch`, `WebSocket` and `node:crypto` (Node.js ≥ 22).
 - Uses the Alma Channel API (`channels:register`, Alma ≥ 0.4.3123, yetone/alma#382) and, for optional auto-allow, Alma's local settings API (`network:localhost`).
 - Optional per-account **auto-allow** (`autoAllow`, off by default): new group and private chats are allowed automatically with a configured bot, mention/always rule, tools and owner-private policy — see the privacy warning below.
+- **Emoji reactions** (on by default, `reactions: false` to disable): `🤔Thinking` on the user's message while Alma works, swapped for `🥳Done` when the reply is sent.
 - Plain text only — see [Limitations](#limitations).
 
 ---
@@ -47,6 +48,10 @@ Alma's built-in DingTalk integration has a single configuration slot. This plugi
    ```
 
    The last sessionWebhook per chat is cached together with `sessionWebhookExpiredTime`. DingTalk session webhooks expire (normally after 1.5 hours); an expired, refused or missing webhook is logged and the send fails with a clear error, so Alma can show the failure in the chat's settings. A new message from that chat refreshes the webhook.
+6. With reactions on (the default), a message Alma accepts (`queued`) immediately gets `thinkingEmotion` (default `🤔Thinking`). When Alma sends the first part of the answer — `send()` is called with `replyTo` — the plugin recalls that emotion and puts `doneEmotion` (default `🥳Done`) on the same DingTalk message. Later split parts have no `replyTo` and are skipped.
+   - Both calls use the robot access token from `POST https://api.dingtalk.com/v1.0/oauth2/accessToken` with `{appKey, appSecret}`, cached until shortly before `expireIn` (2 hours normally, refreshed 5 minutes early).
+   - Request body, per [yetone/alma PR #459](https://github.com/yetone/alma/pull/459): `POST /v1.0/robot/emotion/reply` (and `/recall`) with header `x-acs-dingtalk-access-token` and `{robotCode, openMsgId, openConversationId, emotionType: 2, emotionName, textEmotion: {emotionId: "2659900", emotionName, text, backgroundId: "im_bg_1"}}`.
+   - Reaction calls are fire-and-forget: a failure is logged (`thinking reaction failed ...`, `recall reaction failed ...`, `done reaction failed ...`) and never blocks receiving or replying. Messages Alma does not answer (`waiting` without auto-allow, `ignored`, `duplicate`, `busy`) get no reaction.
 
 The protocol details above were checked against the official SDK source code:
 
@@ -122,7 +127,10 @@ Paste a JSON array with one object per DingTalk app. Example with two auto-allow
     "bot": "hr",
     "answer": "mention",
     "tools": true,
-    "mine": true
+    "mine": true,
+    "reactions": true,
+    "thinkingEmotion": "🤔Thinking",
+    "doneEmotion": "🥳Done"
   }
 ]
 ```
@@ -140,6 +148,9 @@ Fields per account:
 | `answer` | no | `"mention"` (default) or `"always"`: for groups added by auto-allow, reply only when the bot is @-mentioned or to every message. Private chats ignore this field (stored as `"always"`). |
 | `tools` | no | Boolean, defaults to `false`. Lets the bot use its tools in auto-allowed chats of this account. |
 | `mine` | no | Boolean, defaults to `false`. Private chats only: `true` marks auto-allowed private chats as **This is me** so the bot answers with its full identity, memory and workspace. Always `false` for groups. |
+| `reactions` | no | Boolean, defaults to `true`. Emoji reaction on the user's message while Alma works (thinking) and when the reply is sent (done). `false` disables reactions completely — no access token or emotion API calls are made for this account. |
+| `thinkingEmotion` | no | Text emotion name put on a queued message while Alma works. Default `"🤔Thinking"`. |
+| `doneEmotion` | no | Text emotion name replacing it once the first reply part is sent. Default `"🥳Done"`. |
 
 Auto-allowed rows are written to Alma's `pluginChannels.chats` as
 `{"channel":"plugin:dingtalk-channel:<channelId>","channelName":"<name>","chat":"<channelId>/<chatId>","name":"<chat or sender name>","kind":"group|private","bot":"<bot or empty>","answer":"mention|always","tools":true|false,"mine":true|false}`.
@@ -182,6 +193,18 @@ With `"autoAllow": true` on an account, you do **not** need to approve each chat
 > - For shared groups, `answer: "mention"` (the default) limits replies to messages that `@` the bot. Leave `autoAllow` off (the default) when you want to approve every chat and choose its bot by hand.
 > - A failed settings write is logged (`auto-allow failed for chat ...`) and the message stays unanswered; later messages retry automatically.
 
+### 4. Emoji reactions
+
+On by default for every account (`"reactions": true`). When someone writes to the bot:
+
+1. If Alma accepts the message (`receive()` returns `queued`), the plugin puts `thinkingEmotion` — default `🤔Thinking` — on that DingTalk message: `POST /v1.0/robot/emotion/reply`.
+2. When Alma sends the first part of the answer (`send()` with `replyTo`), the plugin recalls the thinking emotion (`POST /v1.0/robot/emotion/recall` with the same emotion) and puts `doneEmotion` — default `🥳Done` — on the same message.
+3. Later parts of a split reply carry no `replyTo` and make no emotion calls. Messages that are not answered (`waiting` without auto-allow, `ignored`, `duplicate`, `busy`) get no reaction.
+
+The calls follow Alma's own DingTalk integration ([yetone/alma PR #459](https://github.com/yetone/alma/pull/459)): `emotionType: 2` is a text emotion, `textEmotion` repeats the name with `emotionId: "2659900"` and `backgroundId: "im_bg_1"`, `robotCode` is the app's `clientId`, `openMsgId` is the DingTalk `msgId` and `openConversationId` is `conversationId`. Recall reuses the same `openMsgId` / `openConversationId` / `emotionName` (the API answer `{"result":true}` carries no separate credential). Reactions use a robot access token from `POST /v1.0/oauth2/accessToken` with `{appKey, appSecret}`, cached until shortly before expiry and shared by concurrent calls. `thinkingEmotion` / `doneEmotion` are passed verbatim, so they must be text emotion names DingTalk accepts; keep the defaults unless you know a supported one. Every reaction call is fire-and-forget: errors are logged (with the message id and HTTP status) and never stop a message from reaching Alma or a reply from being sent. Set `"reactions": false` on an account to disable all of this for it — no token request is made either.
+
+> Note: the thinking reaction is removed only when a reply is sent. If Alma never calls `send()` for a message (for example the turn ended without an answer, or the session webhook had expired), `🤔Thinking` stays on the user's message.
+
 ---
 
 ## Limitations
@@ -193,6 +216,7 @@ With `"autoAllow": true` on an account, you do **not** need to approve each chat
 - **One Stream connection per app.** One DingTalk app should be connected by one Alma instance; each account entry becomes one Alma channel. Duplicate `clientId` entries are skipped with a warning.
 - **Long-message limit.** `maxLength` is set to `18000` UTF-16 units per message. DingTalk documents text messages up to about 20,000 characters; the margin covers splitting and emoji. Alma splits long answers to this length automatically.
 - **Credentials live in Alma plugin settings.** `clientSecret` is stored as part of Alma's plugin settings (and is visible in the editable Accounts field). Do not share your settings export; logs never contain the secret or the Stream ticket.
+- **Emoji reactions are best-effort.** DingTalk's text emotions are limited to its supported names (defaults `🤔Thinking` / `🥳Done`, from Alma PR #459); custom `thinkingEmotion` / `doneEmotion` values may be rejected and are only logged. A thinking reaction stays in place when Alma never sends a reply (turn failed, no answer, or the sessionWebhook had already expired). The reactions API adds outbound calls to `api.dingtalk.com` (token + emotion endpoints) on top of the Stream connection.
 - **No tool/command UI.** This plugin only registers channels; configuration is done in Settings.
 
 ---
@@ -204,9 +228,10 @@ All diagnostic output goes through Alma's plugin logger (`logger.info/warn/error
 - account connection state (`connecting`, `connected`, `CONNECTED`, `REGISTERED`, reconnect delays, closes),
 - every received message's outcome (`queued` / `waiting` / `ignored` / `duplicate` / `busy`) and skip reasons,
 - webhook reply success, expiry, HTTP errors and DingTalk `errcode`/`errmsg`,
-- auto-allow results (`auto-allowed chat <chatId> (<kind>) -> bot <bot or default>`, already-allowed skips, and the reason when reading/writing Alma's settings fails).
+- auto-allow results (`auto-allowed chat <chatId> (<kind>) -> bot <bot or default>`, already-allowed skips, and the reason when reading/writing Alma's settings fails),
+- emoji reaction failures (`thinking reaction failed for message <msgId>: ...`, `recall reaction failed ...`, `done reaction failed ...`).
 
-`clientSecret` and the Stream `ticket` are never logged, and webhook URLs (which contain session credentials) are never logged in full. Errors include only the chat id, HTTP status and DingTalk error codes. Auto-allow talks only to Alma's local settings API (`http://127.0.0.1:${ALMA_PORT:-23001}/api/settings`); no other network endpoint is contacted for it.
+`clientSecret`, the Stream `ticket` and the robot access token are never logged, and webhook URLs (which contain session credentials) are never logged in full. Errors include only the chat id, HTTP status and DingTalk error codes. Auto-allow talks only to Alma's local settings API (`http://127.0.0.1:${ALMA_PORT:-23001}/api/settings`); reactions use `https://api.dingtalk.com` (`/v1.0/oauth2/accessToken`, `/v1.0/robot/emotion/reply|recall`).
 
 ---
 
@@ -219,9 +244,10 @@ lib/accounts.js          Parse/validate the accounts JSON, stable channel ids an
 lib/auto-allow.js        Add waiting chats to Alma's pluginChannels.chats via the local settings API
 lib/stream.js            Zero-dependency DingTalk Stream client (open, WS, ACK, reconnect)
 lib/message.js           DingTalk robot message → Alma ChannelMessage (@ mention stripping)
+lib/reactions.js         🤔Thinking / 🥳Done emoji reactions and cached robot access token
 lib/webhook.js           sessionWebhook cache and text reply sender
 test/*.test.js           node:test suites
-test-support/            Local fake DingTalk gateway/WebSocket/webhook, fake Alma context and settings API
+test-support/            Local fake DingTalk gateway/WebSocket/webhook/token/emotion API, fake Alma context and settings API
 ```
 
 ---
@@ -234,15 +260,16 @@ Zero dependencies. Requires Node.js ≥ 22 (built-in WebSocket and `fetch`).
 node --test        # or: npm test
 ```
 
-The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connections/open`), a minimal WebSocket server implementing RFC 6455, a fake sessionWebhook endpoint, and a fake Alma settings API (`GET`/`PUT /api/settings` with deep-merge). No real DingTalk credentials or network access are used. Covered:
+The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connections/open`), a minimal WebSocket server implementing RFC 6455, a fake sessionWebhook endpoint, fake `accessToken` and `robot/emotion/reply|recall` endpoints, and a fake Alma settings API (`GET`/`PUT /api/settings` with deep-merge). No real DingTalk credentials or network access are used. Covered:
 
-- account parsing, validation, stable channel ids, secret never logged, normalization of `autoAllow`/`bot`/`answer`/`tools`/`mine`;
+- account parsing, validation, stable channel ids, secret never logged, normalization of `autoAllow`/`bot`/`answer`/`tools`/`mine`/`reactions`/`thinkingEmotion`/`doneEmotion`;
 - robot message mapping (group/private, senderStaffId fallback, `@` stripping, `mentioned`);
 - open request and subscription payload, WebSocket ticket, SYSTEM `ping` reply, `KEEPALIVE` silence, CALLBACK/EVENT ACK payloads, other-topic handling;
 - `receive()` calls per account and ACK for each message;
 - `send()` posting to the cached sessionWebhook, cache per chat, expiry, DingTalk `errcode`, HTTP failure;
 - reconnect after socket close, exponential backoff on gateway failure, reset after a healthy connection, no reconnect after `stop()`;
 - auto-allow: `waiting` → `GET /api/settings` → `PUT` full `pluginChannels.chats` array → second `receive()` with id `<id>-a` → `queued`; group vs private field mapping (`bot`, `answer`, `tools`, `mine`); already-allowed entries not rewritten; `autoAllow: false` making no settings calls; concurrent messages from one chat sharing a single write; failed `PUT` logged without crashing and retried on later messages;
+- reactions: queued message → `reply` with `🤔Thinking` using the right `msgId`, `openConversationId`, `robotCode` and bearer header; `send()` with `replyTo` → `recall` thinking + `reply` `🥳Done`; later parts without `replyTo` skipped; custom `thinkingEmotion`/`doneEmotion`; `reactions: false` making no token/emotion calls; waiting messages getting no reaction; token fetched once and shared, refreshed before expiry; emotion/token API failures logged without blocking receive or send; auto-allow `-a` replyTo mapped back to the DingTalk `msgId`;
 - settings change restarting connections/channels, invalid JSON closing everything, `dispose()` closing sockets and disposing channels.
 
 ---
@@ -251,8 +278,8 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 
 - **Source repository:** <https://github.com/page-xia/alma-dingtalk-channel> (branch `main`). Install it from GitHub as described in [Option A](#option-a--install-from-github).
 - **Marketplace:** a pull request to [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins) adding `plugins/dingtalk-channel/` and a matching `registry.json` entry (id `dingtalk-channel`, type `["integration"]`, repository `https://github.com/page-xia/alma-dingtalk-channel`, path `plugins/dingtalk-channel`) is handled separately. Alma reads the registry from `https://raw.githubusercontent.com/yetone/alma-plugins/main/registry.json`; once merged, the plugin is installable from the marketplace.
-- **Versioning:** keep `version` in `manifest.json` and `package.json` in sync (currently `1.1.0`) and tag releases as `vX.Y.Z`.
-- **Cache-busting for re-enable:** when Alma re-enables a JS plugin it reloads only the entry point (`import('main.js?t=<now>')`); relative imports inside the plugin stay in Node's ESM module cache. `main.js` and `lib/stream.js` therefore import local files with a version query string (currently `?v=1.1.0`). **When bumping the version, update the `?v=` strings in `main.js` and `lib/stream.js` too** — a re-enable relies on that change to load the new modules.
+- **Versioning:** keep `version` in `manifest.json` and `package.json` in sync (currently `1.2.0`) and tag releases as `vX.Y.Z`.
+- **Cache-busting for re-enable:** when Alma re-enables a JS plugin it reloads only the entry point (`import('main.js?t=<now>')`); relative imports inside the plugin stay in Node's ESM module cache. `main.js` and `lib/stream.js` therefore import local files with a version query string (currently `?v=1.2.0`). **When bumping the version, update the `?v=` strings in `main.js` and `lib/stream.js` too** — a re-enable relies on that change to load the new modules.
 
 ---
 
@@ -268,7 +295,7 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 
 一个通用的 Alma 钉钉渠道插件：通过钉钉 **Stream 模式**接入**多条钉钉应用（机器人）**。每条启用的应用在 Alma 中注册为一个独立渠道，因此一个 Alma 实例可以同时接「数字招聘助理」「数字HR助理」等多个钉钉机器人，并在 **Settings → Channels → Plugins** 中分别授权群聊、给每个群绑定不同的 Alma Bot。
 
-零 npm 依赖，只用 Node 自带的 `fetch`、`WebSocket`（要求 Node ≥ 22），权限为 `channels:register` 与 `network:localhost`（可选自动放行时访问本机 Alma 设置 API），要求 Alma ≥ 0.4.3123。
+零 npm 依赖，只用 Node 自带的 `fetch`、`WebSocket`（要求 Node ≥ 22），权限为 `channels:register` 与 `network:localhost`（可选自动放行时访问本机 Alma 设置 API），要求 Alma ≥ 0.4.3123。支持按账号配置自动放行（`autoAllow`）和消息表情回复（默认开启：处理中贴 `🤔Thinking`，回复发出后撤回并换成 `🥳Done`）。
 
 ### 安装
 
@@ -301,7 +328,10 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
     "bot": "hr",
     "answer": "mention",
     "tools": true,
-    "mine": true
+    "mine": true,
+    "reactions": true,
+    "thinkingEmotion": "🤔Thinking",
+    "doneEmotion": "🥳Done"
   }
 ]
 ```
@@ -317,6 +347,9 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 | `answer` | 否 | `"mention"`（默认）或 `"always"`；群聊仅 @ 时回复或每条都回复；私聊忽略此字段（写入为 `"always"`） |
 | `tools` | 否 | 默认 `false`；允许自动放行的聊天里的 Bot 使用工具 |
 | `mine` | 否 | 默认 `false`；仅对私聊有意义，`true` = 这是用户本人的私聊（This is me），Bot 以完整身份/记忆/工作区回答；群聊永远为 `false` |
+| `reactions` | 否 | 默认 `true`；收到消息后贴「处理中」表情、回复发出后换成「完成」表情。设为 `false` 完全关闭该账号的表情回复（也不会请求 accessToken） |
+| `thinkingEmotion` | 否 | 处理中使用的钉钉文本表情名，默认 `"🤔Thinking"` |
+| `doneEmotion` | 否 | 回复发出后替换使用的表情名，默认 `"🥳Done"` |
 
 实现上：`autoAllow: true` 后，Alma 返回 `waiting` 时插件会读取 `GET http://127.0.0.1:${ALMA_PORT:-23001}/api/settings` 里的 `pluginChannels.chats`，追加一条 `{channel: "plugin:dingtalk-channel:<channelId>", channelName, chat: "<channelId>/<chatId>", name, kind, bot, answer, tools, mine}`，再用 `PUT /api/settings` 写回完整数组（Alma 会深度合并，其他设置不变），最后用同一个消息、新 id `<id>-a` 再调一次 `receive()` 把它送进回答流程。同一聊天并发来多条只写一次；已存在的条目不重复写；PUT 失败只记日志，后续消息会重试。
 
@@ -341,6 +374,18 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 > - 共享群建议用 `answer: "mention"`（默认，仅被 @ 时回复）；需要逐个人工审批时保持 `autoAllow: false`（默认）。
 > - 写入设置失败时会记录 `auto-allow failed for chat ...` 及原因，该条消息保持未回答，后续消息会自动重试。
 
+### 表情回复
+
+每个账号默认开启（`"reactions": true`），流程参考 Alma 自带钉钉集成（[yetone/alma PR #459](https://github.com/yetone/alma/pull/459)）：
+
+1. 消息被 Alma 接受（`receive()` 返回 `queued`）后，立刻调用 `POST https://api.dingtalk.com/v1.0/robot/emotion/reply` 给该条钉钉消息贴 `thinkingEmotion`（默认 `🤔Thinking`）。
+2. Alma 发送回复第一段时（`send()` 带 `replyTo`；Alma 只在第一段带），先 `POST /v1.0/robot/emotion/recall` 撤回 `thinkingEmotion`，再 `POST /v1.0/robot/emotion/reply` 贴 `doneEmotion`（默认 `🥳Done`）。后续分段没有 `replyTo`，直接跳过。
+3. 不会被回答的消息（`waiting` 且未开自动放行、`ignored`、`duplicate`、`busy`）不贴表情。
+
+请求体与 PR 一致：`{robotCode: clientId, openMsgId: msgId, openConversationId: conversationId, emotionType: 2, emotionName, textEmotion: {emotionId: "2659900", emotionName, text, backgroundId: "im_bg_1"}}`，header 带 `x-acs-dingtalk-access-token`。accessToken 通过 `POST /v1.0/oauth2/accessToken`（body `{appKey, appSecret}`）获取并缓存到过期前 5 分钟再刷新，并发调用共享同一次获取。撤回沿用同一个 `openMsgId` / `openConversationId` / `emotionName`（PR 实现中接口返回 `{"result":true}`，没有单独的凭证字段）。所有表情调用都是 fire-and-forget：失败只记日志（`thinking reaction failed ...` / `recall reaction failed ...` / `done reaction failed ...`），不影响消息进入 Alma 或回复发送。`thinkingEmotion` / `doneEmotion` 原样传给钉钉，必须是钉钉支持的文本表情名，除非确认支持否则保持默认值。
+
+> 注意：只有真正发出回复时才会撤回「处理中」表情。如果 Alma 从未对该消息调用 `send()`（例如本轮没有产出回答、或 `sessionWebhook` 已过期导致发送失败），用户消息上的 `🤔Thinking` 会保留。
+
 ### 限制
 
 - 目前 Alma Channel API 只支持**纯文本**：图片、文件、卡片、富文本和主动推送暂不支持（见 yetone/alma#512）；非文本消息会 ACK 后跳过。
@@ -348,6 +393,7 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 - 群消息开头的 `@机器人名` 会被去掉；机器人显示名本身带空格时只能按第一个词截断，建议机器人名不要带空格。
 - `maxLength` 设为 18000（钉钉文本消息上限约 2 万字符，留出余量），超长回复由 Alma 自动分段。
 - `clientSecret` 保存在 Alma 插件设置里（配置框可见），日志中绝不会输出 secret 和 Stream ticket；不要在分享设置导出时泄露。
+- 表情回复是尽力而为：钉钉文本表情名受接口支持列表限制（默认值来自 Alma PR #459），自定义 `thinkingEmotion` / `doneEmotion` 可能被拒并只记日志；Alma 没有调用 `send()` 的消息（回答失败、无回答、webhook 过期）不会撤回 `🤔Thinking`；表情功能会在 Stream 连接之外额外请求 `api.dingtalk.com` 的 token 与 emotion 接口。
 
 ### 测试
 
@@ -355,13 +401,13 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 node --test
 ```
 
-测试全部本地运行：假钉钉网关、假 WebSocket 服务、假 sessionWebhook、假 Alma 设置 API（`GET`/`PUT /api/settings`，模拟深度合并），不需要真实钉钉凭据。覆盖 open→订阅→收消息→`receive()` 映射、群/私聊、sender、去 @、mentioned、ACK、webhook 回复/缓存/过期/失败、断线退避重连、settings 变化重启、dispose，以及自动放行：`waiting` → 写 `pluginChannels.chats` → 用 `<id>-a` 重投为 `queued`、群/私聊的 `bot`/`answer`/`tools`/`mine` 映射、已存在条目不重复写、`autoAllow: false` 不调用设置 API、同聊天并发只写一次、PUT 失败只记日志且后续可重试。
+测试全部本地运行：假钉钉网关、假 WebSocket 服务、假 sessionWebhook、假 `accessToken` 与 `robot/emotion/reply|recall` 接口、假 Alma 设置 API（`GET`/`PUT /api/settings`，模拟深度合并），不需要真实钉钉凭据。覆盖 open→订阅→收消息→`receive()` 映射、群/私聊、sender、去 @、mentioned、ACK、webhook 回复/缓存/过期/失败、断线退避重连、settings 变化重启、dispose，自动放行（`waiting` → 写 `pluginChannels.chats` → 用 `<id>-a` 重投为 `queued`、字段映射、不重复写、并发只写一次、PUT 失败可重试），以及表情回复：`queued` → 用正确 `msgId`/token 调 `reply` 贴 `🤔Thinking`、`send` 带 `replyTo` → `recall` + `reply` `🥳Done`、无 `replyTo` 跳过、自定义表情名、`reactions: false` 不调 token/emotion 接口、`waiting` 不贴表情、token 获取与缓存/过期前刷新、表情接口报错不影响主流程、autoAllow `-a` 的 `replyTo` 能映射回原钉钉 `msgId`。
 
 ### 发布与许可
 
 - **源码仓库**：<https://github.com/page-xia/alma-dingtalk-channel>（分支 `main`），按上方「从 GitHub 安装」使用。
 - **社区市场**：提交到 [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins) 的 PR（`plugins/dingtalk-channel/` + `registry.json` 条目）单独处理，合并后可在 Alma 的 Marketplace 中一键安装。
-- **版本**：`manifest.json` 与 `package.json` 的 `version` 保持一致（当前 `1.1.0`），发布时打 `vX.Y.Z` tag。
-- **重新启用的 cache-busting**：Alma 重新启用 JS 插件时只给入口加时间戳（`import('main.js?t=<now>')`），插件内部的相对 import 仍会命中 Node ESM 缓存。因此 `main.js` 和 `lib/stream.js` 的相对 import 都带版本查询串（当前 `?v=1.1.0`）。**发版改版本号时，务必同步修改 `main.js` 与 `lib/stream.js` 里的 `?v=`**，插件重新启用依赖这个版本号变化来加载新模块。
+- **版本**：`manifest.json` 与 `package.json` 的 `version` 保持一致（当前 `1.2.0`），发布时打 `vX.Y.Z` tag。
+- **重新启用的 cache-busting**：Alma 重新启用 JS 插件时只给入口加时间戳（`import('main.js?t=<now>')`），插件内部的相对 import 仍会命中 Node ESM 缓存。因此 `main.js` 和 `lib/stream.js` 的相对 import 都带版本查询串（当前 `?v=1.2.0`）。**发版改版本号时，务必同步修改 `main.js` 与 `lib/stream.js` 里的 `?v=`**，插件重新启用依赖这个版本号变化来加载新模块。
 
 许可：MIT。

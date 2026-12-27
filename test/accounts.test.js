@@ -30,9 +30,9 @@ test('parseAccounts reads a JSON array with name, clientId, clientSecret and ena
         { clientId: 'ding-d', clientSecret: 'secret-d' },
     ]), logger);
     assert.deepEqual(accounts, [
-        { name: '数字招聘助理', clientId: 'ding-a', clientSecret: 'secret-a', channelId: 'ding-a', autoAllow: false, bot: '', answer: 'mention', tools: false, mine: false },
-        { name: '数字HR助理', clientId: 'ding-b', clientSecret: 'secret-b', channelId: 'ding-b', autoAllow: false, bot: '', answer: 'mention', tools: false, mine: false },
-        { name: 'DingTalk 4', clientId: 'ding-d', clientSecret: 'secret-d', channelId: 'ding-d', autoAllow: false, bot: '', answer: 'mention', tools: false, mine: false },
+        { name: '数字招聘助理', clientId: 'ding-a', clientSecret: 'secret-a', channelId: 'ding-a', autoAllow: false, bot: '', answer: 'mention', tools: false, mine: false, reactions: true, thinkingEmotion: '🤔Thinking', doneEmotion: '🥳Done' },
+        { name: '数字HR助理', clientId: 'ding-b', clientSecret: 'secret-b', channelId: 'ding-b', autoAllow: false, bot: '', answer: 'mention', tools: false, mine: false, reactions: true, thinkingEmotion: '🤔Thinking', doneEmotion: '🥳Done' },
+        { name: 'DingTalk 4', clientId: 'ding-d', clientSecret: 'secret-d', channelId: 'ding-d', autoAllow: false, bot: '', answer: 'mention', tools: false, mine: false, reactions: true, thinkingEmotion: '🤔Thinking', doneEmotion: '🥳Done' },
     ]);
     assert.equal(accounts[0].channelId, channelIdFor('ding-a'));
     assert.match(text(), /disabled, skipped/);
@@ -49,7 +49,7 @@ test('parseAccounts reports bad entries without leaking secrets', () => {
         { name: '重复2', clientId: 'ding-dup', clientSecret: 'secret-3' },
     ]), logger);
     assert.deepEqual(accounts, [
-        { name: '重复1', clientId: 'ding-dup', clientSecret: 'secret-2', channelId: 'ding-dup', autoAllow: false, bot: '', answer: 'mention', tools: false, mine: false },
+        { name: '重复1', clientId: 'ding-dup', clientSecret: 'secret-2', channelId: 'ding-dup', autoAllow: false, bot: '', answer: 'mention', tools: false, mine: false, reactions: true, thinkingEmotion: '🤔Thinking', doneEmotion: '🥳Done' },
     ]);
     const logs = text();
     assert.match(logs, /expected an object/);

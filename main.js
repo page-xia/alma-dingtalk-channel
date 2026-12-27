@@ -1,11 +1,12 @@
 // Alma re-enables a JS plugin with import('main.js?t=<now>'), which bypasses
 // Node's ESM cache only for this entry file. Relative imports need their own
 // cache-buster: bump ?v= together with the version in manifest.json/package.json.
-import { channelKeyFor, parseAccounts } from './lib/accounts.js?v=1.1.0';
-import { AutoAllow } from './lib/auto-allow.js?v=1.1.0';
-import { mapRobotMessage } from './lib/message.js?v=1.1.0';
-import { DingTalkStreamClient } from './lib/stream.js?v=1.1.0';
-import { MAX_TEXT_LENGTH, SessionWebhookStore } from './lib/webhook.js?v=1.1.0';
+import { channelKeyFor, parseAccounts } from './lib/accounts.js?v=1.2.0';
+import { AutoAllow } from './lib/auto-allow.js?v=1.2.0';
+import { mapRobotMessage } from './lib/message.js?v=1.2.0';
+import { DingTalkReactionApi, ReactionManager } from './lib/reactions.js?v=1.2.0';
+import { DingTalkStreamClient } from './lib/stream.js?v=1.2.0';
+import { MAX_TEXT_LENGTH, SessionWebhookStore } from './lib/webhook.js?v=1.2.0';
 
 /**
  * Alma plugin entry point. One Alma channel is registered per enabled
@@ -49,6 +50,7 @@ export function startPlugin({ channels, settings, logger }, options = {}) {
             }
         }
         old.webhooks.clear();
+        old.reactions.clear();
     }
 
     function start() {
@@ -60,6 +62,7 @@ export function startPlugin({ channels, settings, logger }, options = {}) {
             channels: [],
             webhooks: new SessionWebhookStore({ logger, fetchImpl: options.fetchImpl, now: options.now }),
             autoAllow: new AutoAllow({ baseUrl: options.almaUrl, logger, fetchImpl: options.fetchImpl }),
+            reactions: new ReactionManager({ logger }),
         };
         current = state;
         if (accounts.length === 0) {
@@ -69,6 +72,20 @@ export function startPlugin({ channels, settings, logger }, options = {}) {
 
         for (const account of accounts) {
             const channelKey = channelKeyFor(account.channelId);
+            if (account.reactions) {
+                state.reactions.addChannel(account.channelId, {
+                    api: new DingTalkReactionApi({
+                        name: account.name,
+                        clientId: account.clientId,
+                        clientSecret: account.clientSecret,
+                        apiBase: options.dingtalkApiBase,
+                        fetchImpl: options.fetchImpl,
+                    }),
+                    name: account.name,
+                    thinking: account.thinkingEmotion,
+                    done: account.doneEmotion,
+                });
+            }
             let channel;
             try {
                 channel = channels.register({
@@ -78,6 +95,11 @@ export function startPlugin({ channels, settings, logger }, options = {}) {
                     async send(message) {
                         logger.info(`[${account.name}] sending reply to ${message.kind} chat ${message.chatId} (${message.text.length} chars)`);
                         await state.webhooks.send(account.channelId, String(message.chatId), message.text);
+                        // Alma puts replyTo only on the first part of a reply;
+                        // later parts leave the reaction as it is.
+                        if (message.replyTo) {
+                            state.reactions.markDone({ channelId: account.channelId, replyTo: message.replyTo });
+                        }
                     },
                 });
             } catch (error) {
@@ -108,6 +130,7 @@ export function startPlugin({ channels, settings, logger }, options = {}) {
                     }
                     const message = mapped.message;
                     try {
+                        let acceptedId = message.id;
                         let result = await channel.receive(message);
                         if (result === 'waiting' && account.autoAllow) {
                             const allowed = await state.autoAllow.ensureAllowed({
@@ -129,11 +152,23 @@ export function startPlugin({ channels, settings, logger }, options = {}) {
                                 // so hand the same message over under a fresh id.
                                 const retry = { ...message, id: `${message.id}-a` };
                                 result = await channel.receive(retry);
+                                acceptedId = retry.id;
                                 logger.info(`[${account.name}] message ${message.id} re-submitted as ${retry.id} after auto-allow: ${result}`);
                             }
                         }
                         const sender = message.sender.name || message.sender.id;
                         logger.info(`[${account.name}] message ${message.id} from ${sender} in ${message.kind} chat ${message.chatId}: ${result}`);
+                        if (result === 'queued') {
+                            // Only messages Alma will answer get the thinking reaction.
+                            // The accepted id may be "<id>-a" after auto-allow; both
+                            // resolve to the same DingTalk message for replyTo.
+                            state.reactions.thinking({
+                                channelId: account.channelId,
+                                msgId: message.id,
+                                conversationId: message.chatId,
+                                ids: [message.id, acceptedId],
+                            });
+                        }
                         if (result === 'waiting') {
                             logger.info(`[${account.name}] allow this chat in Settings → Channels → Plugins, then send the message again`);
                         }

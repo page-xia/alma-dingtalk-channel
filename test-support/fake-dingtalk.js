@@ -153,11 +153,16 @@ export class FakeDingTalkServer {
     constructor() {
         this.openRequests = [];
         this.webhookRequests = [];
+        this.tokenRequests = [];
+        this.emotionRequests = [];
         this.otherRequests = [];
         this.wsConnections = [];
         this.openHandler = null; // ({ body, headers, count }) => { status?, body }
         this.webhookHandler = null; // ({ path, body, headers, count }) => { status?, body }
+        this.tokenHandler = null; // ({ body, headers, count }) => { status?, body }
+        this.emotionHandler = null; // ({ path, body, headers, count }) => { status?, body }
         this.ticketSeq = 0;
+        this.tokenSeq = 0;
         this.sockets = new Set();
         this.server = createServer((req, res) => {
             this.handleHttp(req, res).catch((error) => {
@@ -249,6 +254,32 @@ export class FakeDingTalkServer {
             }
             if (!out) out = { status: 200, body: { errcode: 0, errmsg: 'ok' } };
             await this.sendJson(res, out.status ?? 200, out.body);
+            return;
+        }
+
+        if (req.method === 'POST' && req.url === '/v1.0/oauth2/accessToken') {
+            const record = { method: req.method, path: req.url, headers: req.headers, rawBody: raw, body, receivedAt: Date.now() };
+            this.tokenRequests.push(record);
+            let out;
+            if (this.tokenHandler) {
+                out = await this.tokenHandler({ body, headers: req.headers, count: this.tokenRequests.length });
+            }
+            if (!out) {
+                out = { status: 200, body: { accessToken: `fake-access-token-${++this.tokenSeq}`, expireIn: 7200 } };
+            }
+            await this.sendJson(res, out.status ?? 200, out.body ?? {});
+            return;
+        }
+
+        if (req.method === 'POST' && (req.url === '/v1.0/robot/emotion/reply' || req.url === '/v1.0/robot/emotion/recall')) {
+            const record = { method: req.method, path: req.url, headers: req.headers, rawBody: raw, body, receivedAt: Date.now() };
+            this.emotionRequests.push(record);
+            let out;
+            if (this.emotionHandler) {
+                out = await this.emotionHandler({ path: req.url, body, headers: req.headers, count: this.emotionRequests.length });
+            }
+            if (!out) out = { status: 200, body: { result: true } };
+            await this.sendJson(res, out.status ?? 200, out.body ?? {});
             return;
         }
 

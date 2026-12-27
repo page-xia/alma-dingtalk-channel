@@ -25,6 +25,7 @@ async function setupAuto(t, { accounts, initialSettings = {} }) {
     const alma = createFakeAlma(JSON.stringify(accounts));
     const handle = startPlugin(alma.context, {
         openUrl: dingtalk.openUrl,
+        dingtalkApiBase: dingtalk.url,
         almaUrl: almaApi.url,
         reconnectBaseMs: 20,
         reconnectMaxMs: 100,
@@ -126,10 +127,12 @@ test('parseAccounts normalizes autoAllow, bot, answer, tools and mine', () => {
     assert.deepEqual(accounts[0], {
         name: '数字招聘助理', clientId: 'ding-recruit', clientSecret: 'secret-a', channelId: 'ding-recruit',
         autoAllow: true, bot: 'zhaopin', answer: 'always', tools: true, mine: true,
+        reactions: true, thinkingEmotion: '🤔Thinking', doneEmotion: '🥳Done',
     });
     assert.deepEqual(accounts[1], {
         name: '数字HR助理', clientId: 'ding-hr', clientSecret: 'secret-b', channelId: 'ding-hr',
         autoAllow: false, bot: '', answer: 'mention', tools: false, mine: false,
+        reactions: true, thinkingEmotion: '🤔Thinking', doneEmotion: '🥳Done',
     });
     // Non-boolean autoAllow/tools stay false; an unknown answer falls back to mention with a warning.
     assert.equal(accounts[2].autoAllow, false);

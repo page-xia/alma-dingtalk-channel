@@ -45,7 +45,7 @@ test('package.json declares ESM, zero dependencies and a node:test script', asyn
     const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
     assert.equal(pkg.type, 'module');
     assert.equal(pkg.license, 'MIT');
-    assert.equal(pkg.version, '1.1.0');
+    assert.equal(pkg.version, '1.2.0');
     assert.equal(pkg.version, manifest.version);
     assert.equal(pkg.dependencies, undefined);
     assert.equal(pkg.devDependencies, undefined);

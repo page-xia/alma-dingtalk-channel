@@ -15,7 +15,7 @@ const ACCOUNTS = [
 ];
 
 function pluginOptions(server) {
-    return { openUrl: server.openUrl, reconnectBaseMs: 20, reconnectMaxMs: 100, random: () => 0 };
+    return { openUrl: server.openUrl, dingtalkApiBase: server.url, reconnectBaseMs: 20, reconnectMaxMs: 100, random: () => 0 };
 }
 
 async function setup(t, accounts = ACCOUNTS) {
