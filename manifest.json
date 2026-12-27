@@ -1,8 +1,8 @@
 {
   "id": "dingtalk-channel",
   "name": "DingTalk Channels",
-  "version": "1.0.0",
-  "description": "Connect multiple DingTalk apps (bots) to Alma as channels; allow chats and bind a bot per chat in Settings → Channels → Plugins.",
+  "version": "1.1.0",
+  "description": "Connect multiple DingTalk apps (bots) to Alma as channels; allow chats and bind a bot per chat in Settings → Channels → Plugins, with optional auto-allow per account.",
   "author": {
     "name": "page-xia",
     "url": "https://github.com/page-xia"
@@ -15,7 +15,8 @@
   },
   "type": "integration",
   "permissions": [
-    "channels:register"
+    "channels:register",
+    "network:localhost"
   ],
   "activationEvents": [
     "onStartup"
@@ -35,7 +36,7 @@
         "accounts": {
           "type": "string",
           "default": "[]",
-          "description": "JSON array of DingTalk apps. Each item: {\"name\":\"Display name\",\"clientId\":\"...\",\"clientSecret\":\"...\",\"enabled\":true} (enabled is optional, defaults to true). Example: [{\"name\":\"Recruiting Bot\",\"clientId\":\"ding...\",\"clientSecret\":\"...\"},{\"name\":\"HR Bot\",\"clientId\":\"ding...\",\"clientSecret\":\"...\"}]"
+          "description": "JSON array of DingTalk apps. Each item: {\"name\":\"Display name\",\"clientId\":\"...\",\"clientSecret\":\"...\",\"enabled\":true,\"autoAllow\":false,\"bot\":\"\",\"answer\":\"mention\",\"tools\":false,\"mine\":false}. Only name, clientId and clientSecret are required. autoAllow:true lets the plugin allow new chats of this account automatically; bot is the Alma bot slug used then (empty = default bot), answer is \"mention\" or \"always\" for groups, tools lets that chat's bot use tools, mine marks a private chat as the owner's own."
         }
       }
     }

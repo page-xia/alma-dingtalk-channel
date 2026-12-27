@@ -7,7 +7,8 @@ Repository: <https://github.com/page-xia/alma-dingtalk-channel>
 Alma's built-in DingTalk integration has a single configuration slot. This plugin registers one Alma channel per DingTalk app, so a single Alma instance can receive messages from several DingTalk apps (for example, a *Recruiting Assistant* bot and an *HR Assistant* bot) and, in **Settings → Channels → Plugins**, allow different chats for each app and bind each chat to a different Alma bot.
 
 - Zero npm dependencies: uses only Node's built-in `fetch`, `WebSocket` and `node:crypto` (Node.js ≥ 22).
-- Uses the Alma Channel API (`channels:register`, Alma ≥ 0.4.3123, yetone/alma#382).
+- Uses the Alma Channel API (`channels:register`, Alma ≥ 0.4.3123, yetone/alma#382) and, for optional auto-allow, Alma's local settings API (`network:localhost`).
+- Optional per-account **auto-allow** (`autoAllow`, off by default): new group and private chats are allowed automatically with a configured bot, mention/always rule, tools and owner-private policy — see the privacy warning below.
 - Plain text only — see [Limitations](#limitations).
 
 ---
@@ -36,7 +37,9 @@ Alma's built-in DingTalk integration has a single configuration slot. This plugi
    | `mentioned` | `isInAtList === true` |
 
    Only `msgtype: "text"` messages are forwarded; other message types are acknowledged and skipped with a log line.
-4. Alma decides whether the chat is allowed, which bot answers, whether a group is answered only when the bot is mentioned, session isolation and deduplication. The plugin does none of that itself.
+4. Alma decides whether the chat is allowed, which bot answers, whether a group is answered only when the bot is mentioned, session isolation and deduplication.
+   - If the account has `"autoAllow": true` and `receive()` returns `waiting`, the plugin reads `pluginChannels.chats` from `GET http://127.0.0.1:${ALMA_PORT:-23001}/api/settings`, appends one row for the chat (`channel: "plugin:dingtalk-channel:<channelId>"`, `chat: "<channelId>/<chatId>"`, `name`, `kind`, `bot`, `answer`, `tools`, `mine`), writes the full array back with `PUT /api/settings` (`{"pluginChannels":{"chats":[...]}}`, which Alma deep-merges), and then calls `receive()` again with the same message and id `<id>-a` — Alma does not answer messages received while the chat was waiting, so the fresh id is what gets it into the answer flow.
+   - Concurrent messages from the same chat share one in-flight write; a fresh `GET` is checked before writing so an already-allowed chat (or an entry added by hand) is never duplicated; all auto-allow writes are serialized; a failed write is only logged and later messages try again.
 5. When Alma answers, it calls the channel's `send({ account, chatId, kind, text, replyTo })`. The plugin POSTs the text to the **sessionWebhook** carried by the latest message of that chat:
 
    ```json
@@ -99,19 +102,27 @@ In **Settings → Plugins**, find **DingTalk Channels** and open **Configuration
 
 Alma's configuration dialog only renders `boolean` (switch), `string` (multiline text box) and `number` fields — `array` and `object` properties are not rendered at all. That is why `accounts` is a **string containing a JSON array** rather than an array type.
 
-Paste a JSON array with one object per DingTalk app. Example with two accounts:
+Paste a JSON array with one object per DingTalk app. Example with two auto-allowing accounts:
 
 ```json
 [
   {
     "name": "数字招聘助理",
     "clientId": "dingxxxxxxxxxxxxxxxx",
-    "clientSecret": "your-client-secret-1"
+    "clientSecret": "your-client-secret-1",
+    "autoAllow": true,
+    "bot": "zhaopin",
+    "answer": "mention"
   },
   {
     "name": "数字HR助理",
     "clientId": "dingyyyyyyyyyyyyyyyy",
-    "clientSecret": "your-client-secret-2"
+    "clientSecret": "your-client-secret-2",
+    "autoAllow": true,
+    "bot": "hr",
+    "answer": "mention",
+    "tools": true,
+    "mine": true
   }
 ]
 ```
@@ -124,6 +135,15 @@ Fields per account:
 | `clientId` | yes | DingTalk app Client ID (AppKey). Also used to build the stable Alma channel id. |
 | `clientSecret` | yes | DingTalk app Client Secret (AppSecret). Never written to logs. |
 | `enabled` | no | Boolean, defaults to `true`. Set `false` to keep an account in the list without connecting. |
+| `autoAllow` | no | Boolean, defaults to `false`. When `true`, a new group or private chat that Alma reports as `waiting` is added to Alma's allow list automatically and the message is re-submitted, without clicking Allow. |
+| `bot` | no | Alma bot id/slug bound to chats added by auto-allow (the value shown for the bot in Alma, e.g. `"hr"`, `"zhaopin"`). Empty or omitted = the default bot. |
+| `answer` | no | `"mention"` (default) or `"always"`: for groups added by auto-allow, reply only when the bot is @-mentioned or to every message. Private chats ignore this field (stored as `"always"`). |
+| `tools` | no | Boolean, defaults to `false`. Lets the bot use its tools in auto-allowed chats of this account. |
+| `mine` | no | Boolean, defaults to `false`. Private chats only: `true` marks auto-allowed private chats as **This is me** so the bot answers with its full identity, memory and workspace. Always `false` for groups. |
+
+Auto-allowed rows are written to Alma's `pluginChannels.chats` as
+`{"channel":"plugin:dingtalk-channel:<channelId>","channelName":"<name>","chat":"<channelId>/<chatId>","name":"<chat or sender name>","kind":"group|private","bot":"<bot or empty>","answer":"mention|always","tools":true|false,"mine":true|false}`.
+The `chat` value is Alma's composite chat key (`<account>/<chatId>`), matching what Alma's `pluginchannels` checks `receive()` against. Already-allowed chats keep their manual settings; the plugin only adds entries for chats Alma reports as waiting.
 
 Click **Save**. The plugin restarts all connections and channels whenever settings change. Invalid JSON or incomplete entries are logged and skipped; other valid accounts keep working.
 
@@ -146,6 +166,22 @@ After the plugin is enabled and connected:
 
 The plugin logs a hint whenever `receive()` returns `waiting`. Allowed chats stay configured across plugin restarts and settings changes.
 
+### 3. Auto-allow and privacy
+
+With `"autoAllow": true` on an account, you do **not** need to approve each chat manually:
+
+1. The first message from a new group or private chat makes Alma return `waiting`.
+2. The plugin appends the chat to `pluginChannels.chats` (bot, answer, tools, mine from that account's settings) through the local settings API and logs `auto-allowed chat <chatId> (<kind>) -> bot <bot or default>`.
+3. The same message is submitted again as `<id>-a` and is answered; later messages from that chat go straight through. Managed chats can still be edited or removed in **Settings → Channels → Plugins**.
+
+> [!WARNING]
+> **Auto-allow removes manual approval for the whole account.** Any group where someone can `@` the bot, and any private chat that can message the bot, is allowed automatically the first time it writes. Anyone in those chats can then talk to the configured Alma bot.
+>
+> - `mine: true` makes **every** auto-allowed private chat of that account count as **you** ("This is me"): the bot then uses its identity, memory and workspace there. Enable it only for a bot that only you can message privately.
+> - `tools: true` lets the bot run commands and read files on this computer for whoever writes in those chats (as Alma's own warning says). Keep it off unless the group is trusted, or pair it with `answer: "mention"` and a private-only bot.
+> - For shared groups, `answer: "mention"` (the default) limits replies to messages that `@` the bot. Leave `autoAllow` off (the default) when you want to approve every chat and choose its bot by hand.
+> - A failed settings write is logged (`auto-allow failed for chat ...`) and the message stays unanswered; later messages retry automatically.
+
 ---
 
 ## Limitations
@@ -167,23 +203,25 @@ All diagnostic output goes through Alma's plugin logger (`logger.info/warn/error
 
 - account connection state (`connecting`, `connected`, `CONNECTED`, `REGISTERED`, reconnect delays, closes),
 - every received message's outcome (`queued` / `waiting` / `ignored` / `duplicate` / `busy`) and skip reasons,
-- webhook reply success, expiry, HTTP errors and DingTalk `errcode`/`errmsg`.
+- webhook reply success, expiry, HTTP errors and DingTalk `errcode`/`errmsg`,
+- auto-allow results (`auto-allowed chat <chatId> (<kind>) -> bot <bot or default>`, already-allowed skips, and the reason when reading/writing Alma's settings fails).
 
-`clientSecret` and the Stream `ticket` are never logged, and webhook URLs (which contain session credentials) are never logged in full. Errors include only the chat id, HTTP status and DingTalk error codes.
+`clientSecret` and the Stream `ticket` are never logged, and webhook URLs (which contain session credentials) are never logged in full. Errors include only the chat id, HTTP status and DingTalk error codes. Auto-allow talks only to Alma's local settings API (`http://127.0.0.1:${ALMA_PORT:-23001}/api/settings`); no other network endpoint is contacted for it.
 
 ---
 
 ## Project layout
 
 ```
-manifest.json            Alma plugin manifest (type: integration, channels:register)
-main.js                  Plugin entry: activate() → per-account channels + Stream clients
-lib/accounts.js          Parse/validate the accounts JSON, stable channel ids
+manifest.json            Alma plugin manifest (type: integration, channels:register, network:localhost)
+main.js                  Plugin entry: activate() → per-account channels + Stream clients + auto-allow
+lib/accounts.js          Parse/validate the accounts JSON, stable channel ids and channel keys
+lib/auto-allow.js        Add waiting chats to Alma's pluginChannels.chats via the local settings API
 lib/stream.js            Zero-dependency DingTalk Stream client (open, WS, ACK, reconnect)
 lib/message.js           DingTalk robot message → Alma ChannelMessage (@ mention stripping)
 lib/webhook.js           sessionWebhook cache and text reply sender
 test/*.test.js           node:test suites
-test-support/            Local fake DingTalk gateway/WebSocket/webhook + fake Alma context
+test-support/            Local fake DingTalk gateway/WebSocket/webhook, fake Alma context and settings API
 ```
 
 ---
@@ -196,14 +234,15 @@ Zero dependencies. Requires Node.js ≥ 22 (built-in WebSocket and `fetch`).
 node --test        # or: npm test
 ```
 
-The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connections/open`), a minimal WebSocket server implementing RFC 6455, and a fake sessionWebhook endpoint. No real DingTalk credentials or network access are used. Covered:
+The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connections/open`), a minimal WebSocket server implementing RFC 6455, a fake sessionWebhook endpoint, and a fake Alma settings API (`GET`/`PUT /api/settings` with deep-merge). No real DingTalk credentials or network access are used. Covered:
 
-- account parsing, validation, stable channel ids, secret never logged;
+- account parsing, validation, stable channel ids, secret never logged, normalization of `autoAllow`/`bot`/`answer`/`tools`/`mine`;
 - robot message mapping (group/private, senderStaffId fallback, `@` stripping, `mentioned`);
 - open request and subscription payload, WebSocket ticket, SYSTEM `ping` reply, `KEEPALIVE` silence, CALLBACK/EVENT ACK payloads, other-topic handling;
 - `receive()` calls per account and ACK for each message;
 - `send()` posting to the cached sessionWebhook, cache per chat, expiry, DingTalk `errcode`, HTTP failure;
 - reconnect after socket close, exponential backoff on gateway failure, reset after a healthy connection, no reconnect after `stop()`;
+- auto-allow: `waiting` → `GET /api/settings` → `PUT` full `pluginChannels.chats` array → second `receive()` with id `<id>-a` → `queued`; group vs private field mapping (`bot`, `answer`, `tools`, `mine`); already-allowed entries not rewritten; `autoAllow: false` making no settings calls; concurrent messages from one chat sharing a single write; failed `PUT` logged without crashing and retried on later messages;
 - settings change restarting connections/channels, invalid JSON closing everything, `dispose()` closing sockets and disposing channels.
 
 ---
@@ -212,7 +251,7 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 
 - **Source repository:** <https://github.com/page-xia/alma-dingtalk-channel> (branch `main`). Install it from GitHub as described in [Option A](#option-a--install-from-github).
 - **Marketplace:** a pull request to [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins) adding `plugins/dingtalk-channel/` and a matching `registry.json` entry (id `dingtalk-channel`, type `["integration"]`, repository `https://github.com/page-xia/alma-dingtalk-channel`, path `plugins/dingtalk-channel`) is handled separately. Alma reads the registry from `https://raw.githubusercontent.com/yetone/alma-plugins/main/registry.json`; once merged, the plugin is installable from the marketplace.
-- **Versioning:** keep `version` in `manifest.json` and `package.json` in sync (currently `1.0.0`) and tag releases as `vX.Y.Z`.
+- **Versioning:** keep `version` in `manifest.json` and `package.json` in sync (currently `1.1.0`) and tag releases as `vX.Y.Z`.
 
 ---
 
@@ -228,7 +267,7 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 
 一个通用的 Alma 钉钉渠道插件：通过钉钉 **Stream 模式**接入**多条钉钉应用（机器人）**。每条启用的应用在 Alma 中注册为一个独立渠道，因此一个 Alma 实例可以同时接「数字招聘助理」「数字HR助理」等多个钉钉机器人，并在 **Settings → Channels → Plugins** 中分别授权群聊、给每个群绑定不同的 Alma Bot。
 
-零 npm 依赖，只用 Node 自带的 `fetch`、`WebSocket`（要求 Node ≥ 22），权限只需要 `channels:register`，要求 Alma ≥ 0.4.3123。
+零 npm 依赖，只用 Node 自带的 `fetch`、`WebSocket`（要求 Node ≥ 22），权限为 `channels:register` 与 `network:localhost`（可选自动放行时访问本机 Alma 设置 API），要求 Alma ≥ 0.4.3123。
 
 ### 安装
 
@@ -245,12 +284,42 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 
 ```json
 [
-  { "name": "数字招聘助理", "clientId": "dingxxxxxxxx", "clientSecret": "secret-1" },
-  { "name": "数字HR助理", "clientId": "dingyyyyyyyy", "clientSecret": "secret-2", "enabled": true }
+  {
+    "name": "数字招聘助理",
+    "clientId": "dingxxxxxxxx",
+    "clientSecret": "secret-1",
+    "autoAllow": true,
+    "bot": "zhaopin",
+    "answer": "mention"
+  },
+  {
+    "name": "数字HR助理",
+    "clientId": "dingyyyyyyyy",
+    "clientSecret": "secret-2",
+    "autoAllow": true,
+    "bot": "hr",
+    "answer": "mention",
+    "tools": true,
+    "mine": true
+  }
 ]
 ```
 
-`name` 是渠道显示名，`clientId` 即 AppKey，`clientSecret` 即 AppSecret，`enabled: false` 可临时停用某条应用。保存后插件会自动重启全部连接与渠道；配置写错只会记录日志并跳过出错项，不影响其它账号。
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `name` | 建议 | 渠道显示名，不填默认 `DingTalk <n>` |
+| `clientId` | 是 | 钉钉应用 Client ID（AppKey），同时用于生成稳定的 Alma channel id |
+| `clientSecret` | 是 | 钉钉应用 Client Secret（AppSecret），绝不会写入日志 |
+| `enabled` | 否 | 默认 `true`；`false` 可保留配置但暂不连接 |
+| `autoAllow` | 否 | 默认 `false`；`true` 时，该账号收到 `waiting` 的新群聊/私聊会自动加入 Alma 允许列表并重新投递消息，无需手工授权 |
+| `bot` | 否 | 自动放行时绑定的 Alma Bot id/slug（如 `"hr"`、`"zhaopin"`）；留空 = 默认 Bot |
+| `answer` | 否 | `"mention"`（默认）或 `"always"`；群聊仅 @ 时回复或每条都回复；私聊忽略此字段（写入为 `"always"`） |
+| `tools` | 否 | 默认 `false`；允许自动放行的聊天里的 Bot 使用工具 |
+| `mine` | 否 | 默认 `false`；仅对私聊有意义，`true` = 这是用户本人的私聊（This is me），Bot 以完整身份/记忆/工作区回答；群聊永远为 `false` |
+
+实现上：`autoAllow: true` 后，Alma 返回 `waiting` 时插件会读取 `GET http://127.0.0.1:${ALMA_PORT:-23001}/api/settings` 里的 `pluginChannels.chats`，追加一条 `{channel: "plugin:dingtalk-channel:<channelId>", channelName, chat: "<channelId>/<chatId>", name, kind, bot, answer, tools, mine}`，再用 `PUT /api/settings` 写回完整数组（Alma 会深度合并，其他设置不变），最后用同一个消息、新 id `<id>-a` 再调一次 `receive()` 把它送进回答流程。同一聊天并发来多条只写一次；已存在的条目不重复写；PUT 失败只记日志，后续消息会重试。
+
+保存后插件会自动重启全部连接与渠道；配置写错只会记录日志并跳过出错项，不影响其它账号。
 
 ### 授权群聊、绑定不同 Bot
 
@@ -258,6 +327,18 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 2. 未授权的群/私聊不会被回复，首次来消息后会出现在 **Settings → Channels → Plugins**；
 3. 在对应渠道下允许该群/私聊，选择回答它的 Alma Bot，群聊还可选「每条都回复」或「仅被 @ 时回复」；自己私聊机器人时可勾选 **This is me**；
 4. 授权前收到的消息不会补答，需重新发送；发送 `/new` 可重置该会话。
+
+### 自动放行与隐私提醒
+
+账号配置了 `"autoAllow": true` 时，新群聊/私聊首次来消息会自动放行并按配置绑定 `bot` / `answer` / `tools` / `mine`，不需要手工点授权；日志会输出 `auto-allowed chat <chatId> (<kind>) -> bot <bot 或 default>`。之后仍可在 **Settings → Channels → Plugins** 里修改或删除该聊天。
+
+> [!WARNING]
+> **自动放行会解除整个账号的人工审批。** 任何能 `@` 机器人的群、任何能给机器人发私信的私聊，第一次发言都会被自动放行并交给配置的 Bot 回答。
+>
+> - `mine: true` 会让该账号**所有**自动放行的私聊都被当作「你本人」：Bot 会使用完整身份、记忆和工作区。只应对只有你能私聊的机器人开启。
+> - `tools: true` 会让能发消息的人让 Bot 在这台电脑上执行命令、读取文件；共享群建议保持 `false`，或配合 `answer: "mention"` 使用。
+> - 共享群建议用 `answer: "mention"`（默认，仅被 @ 时回复）；需要逐个人工审批时保持 `autoAllow: false`（默认）。
+> - 写入设置失败时会记录 `auto-allow failed for chat ...` 及原因，该条消息保持未回答，后续消息会自动重试。
 
 ### 限制
 
@@ -273,12 +354,12 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 node --test
 ```
 
-测试全部本地运行：假钉钉网关、假 WebSocket 服务、假 sessionWebhook，不需要真实钉钉凭据。覆盖 open→订阅→收消息→`receive()` 映射、群/私聊、sender、去 @、mentioned、ACK、webhook 回复/缓存/过期/失败、断线退避重连、settings 变化重启、dispose。
+测试全部本地运行：假钉钉网关、假 WebSocket 服务、假 sessionWebhook、假 Alma 设置 API（`GET`/`PUT /api/settings`，模拟深度合并），不需要真实钉钉凭据。覆盖 open→订阅→收消息→`receive()` 映射、群/私聊、sender、去 @、mentioned、ACK、webhook 回复/缓存/过期/失败、断线退避重连、settings 变化重启、dispose，以及自动放行：`waiting` → 写 `pluginChannels.chats` → 用 `<id>-a` 重投为 `queued`、群/私聊的 `bot`/`answer`/`tools`/`mine` 映射、已存在条目不重复写、`autoAllow: false` 不调用设置 API、同聊天并发只写一次、PUT 失败只记日志且后续可重试。
 
 ### 发布与许可
 
 - **源码仓库**：<https://github.com/page-xia/alma-dingtalk-channel>（分支 `main`），按上方「从 GitHub 安装」使用。
 - **社区市场**：提交到 [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins) 的 PR（`plugins/dingtalk-channel/` + `registry.json` 条目）单独处理，合并后可在 Alma 的 Marketplace 中一键安装。
-- **版本**：`manifest.json` 与 `package.json` 的 `version` 保持一致（当前 `1.0.0`），发布时打 `vX.Y.Z` tag。
+- **版本**：`manifest.json` 与 `package.json` 的 `version` 保持一致（当前 `1.1.0`），发布时打 `vX.Y.Z` tag。
 
 许可：MIT。

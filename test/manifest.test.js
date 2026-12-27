@@ -10,7 +10,7 @@ test('manifest.json matches Alma integration plugin requirements', async () => {
     const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
     assert.equal(manifest.id, 'dingtalk-channel');
     assert.equal(manifest.type, 'integration');
-    assert.deepEqual(manifest.permissions, ['channels:register']);
+    assert.deepEqual(manifest.permissions, ['channels:register', 'network:localhost']);
     assert.deepEqual(manifest.activationEvents, ['onStartup']);
     assert.equal(manifest.main, 'main.js');
     assert.equal(manifest.engines.alma, '>=0.4.3123');
@@ -26,8 +26,11 @@ test('manifest.json matches Alma integration plugin requirements', async () => {
 
 test('package.json declares ESM, zero dependencies and a node:test script', async () => {
     const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+    const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
     assert.equal(pkg.type, 'module');
     assert.equal(pkg.license, 'MIT');
+    assert.equal(pkg.version, '1.1.0');
+    assert.equal(pkg.version, manifest.version);
     assert.equal(pkg.dependencies, undefined);
     assert.equal(pkg.devDependencies, undefined);
     assert.match(pkg.scripts.test, /node --test/);

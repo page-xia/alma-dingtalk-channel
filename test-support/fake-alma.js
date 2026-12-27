@@ -89,12 +89,14 @@ export function createFakeAlma(initialAccounts = '[]') {
                     disposeCount: 0,
                     receiveCalls: [],
                     receiveResult: 'queued',
+                    receiveHandler: null,
                     dispose() {
                         channel.disposed = true;
                         channel.disposeCount += 1;
                     },
                     async receive(message) {
                         channel.receiveCalls.push(message);
+                        if (channel.receiveHandler) return channel.receiveHandler(message);
                         return channel.receiveResult;
                     },
                 };

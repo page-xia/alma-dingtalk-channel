@@ -1,4 +1,5 @@
-import { parseAccounts } from './lib/accounts.js';
+import { channelKeyFor, parseAccounts } from './lib/accounts.js';
+import { AutoAllow } from './lib/auto-allow.js';
 import { mapRobotMessage } from './lib/message.js';
 import { DingTalkStreamClient } from './lib/stream.js';
 import { MAX_TEXT_LENGTH, SessionWebhookStore } from './lib/webhook.js';
@@ -12,9 +13,15 @@ export async function activate(context) {
     return startPlugin(context);
 }
 
+function chatTitle(message) {
+    if (message.chatName) return message.chatName;
+    if (message.kind === 'private' && message.sender?.name) return message.sender.name;
+    return String(message.chatId);
+}
+
 /**
- * `options` is only for tests (fake gateway URL, fast reconnect timers);
- * Alma calls activate() without it.
+ * `options` is only for tests (fake gateway URL, fake Alma API URL, fast
+ * reconnect timers); Alma calls activate() without it.
  */
 export function startPlugin({ channels, settings, logger }, options = {}) {
     let current = null;
@@ -49,6 +56,7 @@ export function startPlugin({ channels, settings, logger }, options = {}) {
             clients: [],
             channels: [],
             webhooks: new SessionWebhookStore({ logger, fetchImpl: options.fetchImpl, now: options.now }),
+            autoAllow: new AutoAllow({ baseUrl: options.almaUrl, logger, fetchImpl: options.fetchImpl }),
         };
         current = state;
         if (accounts.length === 0) {
@@ -57,6 +65,7 @@ export function startPlugin({ channels, settings, logger }, options = {}) {
         }
 
         for (const account of accounts) {
+            const channelKey = channelKeyFor(account.channelId);
             let channel;
             try {
                 channel = channels.register({
@@ -96,7 +105,30 @@ export function startPlugin({ channels, settings, logger }, options = {}) {
                     }
                     const message = mapped.message;
                     try {
-                        const result = await channel.receive(message);
+                        let result = await channel.receive(message);
+                        if (result === 'waiting' && account.autoAllow) {
+                            const allowed = await state.autoAllow.ensureAllowed({
+                                channelKey,
+                                channelName: account.name,
+                                // Alma keys a waiting chat as "<account>/<chatId>",
+                                // where account is the ChannelMessage.account we sent.
+                                chat: `${account.channelId}/${message.chatId}`,
+                                chatId: message.chatId,
+                                kind: message.kind,
+                                name: chatTitle(message),
+                                bot: account.bot,
+                                answer: account.answer,
+                                tools: account.tools,
+                                mine: account.mine,
+                            });
+                            if (allowed) {
+                                // Alma recorded the first id as seen without answering it,
+                                // so hand the same message over under a fresh id.
+                                const retry = { ...message, id: `${message.id}-a` };
+                                result = await channel.receive(retry);
+                                logger.info(`[${account.name}] message ${message.id} re-submitted as ${retry.id} after auto-allow: ${result}`);
+                            }
+                        }
                         const sender = message.sender.name || message.sender.id;
                         logger.info(`[${account.name}] message ${message.id} from ${sender} in ${message.kind} chat ${message.chatId}: ${result}`);
                         if (result === 'waiting') {
