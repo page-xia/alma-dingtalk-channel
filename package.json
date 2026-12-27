@@ -1,0 +1,15 @@
+{
+  "name": "alma-dingtalk-channel",
+  "version": "1.0.0",
+  "description": "Alma channel plugin that connects multiple DingTalk apps (bots) to Alma over DingTalk Stream mode.",
+  "type": "module",
+  "main": "main.js",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
