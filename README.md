@@ -252,6 +252,7 @@ The tests start a local fake DingTalk Stream gateway (`POST /v1.0/gateway/connec
 - **Source repository:** <https://github.com/page-xia/alma-dingtalk-channel> (branch `main`). Install it from GitHub as described in [Option A](#option-a--install-from-github).
 - **Marketplace:** a pull request to [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins) adding `plugins/dingtalk-channel/` and a matching `registry.json` entry (id `dingtalk-channel`, type `["integration"]`, repository `https://github.com/page-xia/alma-dingtalk-channel`, path `plugins/dingtalk-channel`) is handled separately. Alma reads the registry from `https://raw.githubusercontent.com/yetone/alma-plugins/main/registry.json`; once merged, the plugin is installable from the marketplace.
 - **Versioning:** keep `version` in `manifest.json` and `package.json` in sync (currently `1.1.0`) and tag releases as `vX.Y.Z`.
+- **Cache-busting for re-enable:** when Alma re-enables a JS plugin it reloads only the entry point (`import('main.js?t=<now>')`); relative imports inside the plugin stay in Node's ESM module cache. `main.js` and `lib/stream.js` therefore import local files with a version query string (currently `?v=1.1.0`). **When bumping the version, update the `?v=` strings in `main.js` and `lib/stream.js` too** — a re-enable relies on that change to load the new modules.
 
 ---
 
@@ -361,5 +362,6 @@ node --test
 - **源码仓库**：<https://github.com/page-xia/alma-dingtalk-channel>（分支 `main`），按上方「从 GitHub 安装」使用。
 - **社区市场**：提交到 [`yetone/alma-plugins`](https://github.com/yetone/alma-plugins) 的 PR（`plugins/dingtalk-channel/` + `registry.json` 条目）单独处理，合并后可在 Alma 的 Marketplace 中一键安装。
 - **版本**：`manifest.json` 与 `package.json` 的 `version` 保持一致（当前 `1.1.0`），发布时打 `vX.Y.Z` tag。
+- **重新启用的 cache-busting**：Alma 重新启用 JS 插件时只给入口加时间戳（`import('main.js?t=<now>')`），插件内部的相对 import 仍会命中 Node ESM 缓存。因此 `main.js` 和 `lib/stream.js` 的相对 import 都带版本查询串（当前 `?v=1.1.0`）。**发版改版本号时，务必同步修改 `main.js` 与 `lib/stream.js` 里的 `?v=`**，插件重新启用依赖这个版本号变化来加载新模块。
 
 许可：MIT。

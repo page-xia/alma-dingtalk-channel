@@ -1,8 +1,11 @@
-import { channelKeyFor, parseAccounts } from './lib/accounts.js';
-import { AutoAllow } from './lib/auto-allow.js';
-import { mapRobotMessage } from './lib/message.js';
-import { DingTalkStreamClient } from './lib/stream.js';
-import { MAX_TEXT_LENGTH, SessionWebhookStore } from './lib/webhook.js';
+// Alma re-enables a JS plugin with import('main.js?t=<now>'), which bypasses
+// Node's ESM cache only for this entry file. Relative imports need their own
+// cache-buster: bump ?v= together with the version in manifest.json/package.json.
+import { channelKeyFor, parseAccounts } from './lib/accounts.js?v=1.1.0';
+import { AutoAllow } from './lib/auto-allow.js?v=1.1.0';
+import { mapRobotMessage } from './lib/message.js?v=1.1.0';
+import { DingTalkStreamClient } from './lib/stream.js?v=1.1.0';
+import { MAX_TEXT_LENGTH, SessionWebhookStore } from './lib/webhook.js?v=1.1.0';
 
 /**
  * Alma plugin entry point. One Alma channel is registered per enabled
